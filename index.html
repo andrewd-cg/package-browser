@@ -4033,8 +4033,9 @@ function scanParse(text) {
   if (trimmed.startsWith('{')) {
     let obj;
     try { obj = JSON.parse(trimmed); } catch { return { error: 'That is not valid JSON.' }; }
+    if (scanLooksLikePackageJson(obj)) return scanParsePackageJson(trimmed);
     if (obj.lockfileVersion != null || obj.packages || obj.dependencies) return scanParseNpmLock(obj);
-    return { error: 'This JSON does not look like a package-lock.json (no lockfileVersion / packages / dependencies).' };
+    return { error: 'This JSON does not look like a package.json or package-lock.json.' };
   }
   if (trimmed.includes('[[package]]')) return scanParsePoetry(trimmed);
   // yarn classic has "# yarn lockfile v1"; yarn berry starts with "__metadata:"
@@ -4199,6 +4200,29 @@ function scanParseYarnLock(text) {
     name, version: requestedVersion, dev: false,
   }));
   return { ecosystem: 'npm', packages: out };
+}
+
+// A package.json maps names to version strings; a v1 lockfile maps names to
+// { version, ... } objects. Both use a top-level `dependencies` key.
+function scanLooksLikePackageJson(obj) {
+  if (obj.lockfileVersion != null || obj.packages) return false;
+  const sections = ['dependencies', 'devDependencies', 'peerDependencies', 'optionalDependencies'];
+  return sections.some(sec => obj[sec] && typeof obj[sec] === 'object' &&
+    Object.values(obj[sec]).some(v => typeof v === 'string'));
+}
+
+// package.json declares ranges, not resolved versions. Exact pins pass through;
+// ranges (^, ~, >=, x, *) yield '' since no single installed version is known.
+function scanParsePackageJson(text) {
+  const parsed = parsePackageJson(text);
+  if (!parsed) return { error: 'No dependencies found in that package.json.' };
+  const obj = JSON.parse(text);
+  const dev = new Set(Object.keys(obj.devDependencies || {}));
+  const out = parsed.packages.map(({ name, requestedVersion }) => {
+    const m = requestedVersion.trim().match(/^=?v?(\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.\-+]*)?)$/);
+    return { name, version: m ? m[1] : '', dev: dev.has(name) };
+  });
+  return { ecosystem: 'npm', packages: out, rootName: obj.name || null };
 }
 
 function scanParseNpmLock(obj) {
