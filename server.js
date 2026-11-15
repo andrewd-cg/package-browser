@@ -1,7 +1,7 @@
 // Run with: ~/.bun/bin/bun server.js
 import { createPublicKey, verify as cryptoVerify, X509Certificate } from 'crypto';
 import { Database } from 'bun:sqlite';
-import { unlink } from 'node:fs/promises';
+import { unlink, rename } from 'node:fs/promises';
 const htmlPath = new URL('./index.html', import.meta.url);
 
 // ── Malware cache (SQLite) ────────────────────────────────────────────────────
@@ -1786,6 +1786,24 @@ Bun.serve({
 
     if (url.pathname === '/') {
       return new Response(Bun.file(htmlPath), { headers: { 'Content-Type': 'text/html; charset=utf-8' } });
+    }
+
+    // Download a consistent copy of the SQLite cache. VACUUM INTO writes a
+    // snapshot that excludes in-flight WAL writes; it is reused for five
+    // minutes so repeated downloads don't each rewrite ~300 MB.
+    if (url.pathname === '/api/malware.db') {
+      const snap = `${DB_PATH}.snapshot`;
+      const f = Bun.file(snap);
+      if (!(await f.exists()) || Date.now() - f.lastModified > 5 * 60 * 1000) {
+        const tmp = `${snap}.tmp`;
+        await unlink(tmp).catch(() => {});
+        db.prepare('VACUUM INTO ?').run(tmp);
+        await rename(tmp, snap);
+      }
+      return new Response(Bun.file(snap), { headers: {
+        'Content-Type': 'application/vnd.sqlite3',
+        'Content-Disposition': 'attachment; filename="malware.db"',
+      } });
     }
 
     // Readiness / warmup probe. 200 once the mirror is warm (usable from local),

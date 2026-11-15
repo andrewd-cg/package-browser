@@ -101,6 +101,7 @@ Browser → GET  /api/cgr-malware/reasons            → server.js (local DB; di
 Browser → GET  /api/cgr-malware/check?package=...  → server.js (local DB; used by npm tab to badge versions)
 Browser → GET  /api/cgr-malware/first-finder?...   → server.js (local DB; our block vs the MAL advisory, per package)
 Browser → POST /api/cgr-malware/mal-dates          → server.js → api.osv.dev/v1/vulns/<MAL-id> (public; publication dates)
+Browser → GET  /api/malware.db                     → server.js (VACUUM INTO snapshot of the DB, cached 5 min)
 
 Browser → GET registry.npmjs.org/<pkg>             (direct, CORS supported)
 Browser → GET pypi.org/pypi/<pkg>/json             (direct, CORS supported)
