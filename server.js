@@ -1778,7 +1778,7 @@ function processPep740(data) {
   return { hasAttestation: false };
 }
 
-Bun.serve({
+const server = Bun.serve({
   port: Number(process.env.PORT) || 3000,
   idleTimeout: 60,
   async fetch(req) {
@@ -2789,5 +2789,26 @@ Bun.serve({
 });
 
 console.log(`Listening on http://localhost:${Number(process.env.PORT) || 3000}`);
-process.on('SIGTERM', () => process.exit(0));
-process.on('SIGINT', () => process.exit(0));
+// Graceful shutdown: stop accepting connections, give open requests time to
+// finish, then close the DB so the WAL is checkpointed. The deadline stays
+// under Kubernetes' default 30 s grace period so a rollout restart never
+// waits for SIGKILL; long responses (DB download, sync stream) are cut there.
+const SHUTDOWN_DEADLINE_MS = Number(process.env.SHUTDOWN_DEADLINE_MS) || 20000;
+let shuttingDown = false;
+async function shutdown(signal) {
+  if (shuttingDown) process.exit(0); // second signal: exit now
+  shuttingDown = true;
+  console.log(`${signal} received; draining connections (up to ${SHUTDOWN_DEADLINE_MS / 1000}s)`);
+  const drained = await Promise.race([
+    server.stop().then(() => true),
+    new Promise(r => setTimeout(() => r(false), SHUTDOWN_DEADLINE_MS)),
+  ]);
+  if (!drained) {
+    console.log('Drain deadline reached; closing remaining connections');
+    server.stop(true);
+  }
+  db.close();
+  process.exit(0);
+}
+process.on('SIGTERM', () => shutdown('SIGTERM'));
+process.on('SIGINT', () => shutdown('SIGINT'));
