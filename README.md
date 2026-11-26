@@ -1,12 +1,12 @@
 # package-browser
 
-A simple tool to compare package versions across public registries and the **Chainguard registry** (`libraries.cgr.dev`). Supports npm, Maven, and PyPI — for a single package, a whole manifest, or browsing the Chainguard malware feed.
+A simple tool to compare package versions across public registries and the **Chainguard registry** (`libraries.cgr.dev`). Supports npm, Maven, PyPI, and NuGet (.NET) — for a single package, a whole manifest, or browsing the Chainguard malware feed.
 
 Enter a package name (or Maven `groupId:artifactId`) and get a side-by-side table showing which versions are available in each registry, whether they were built by Chainguard or mirrored from upstream, and when each version was published. Use the **bulk check** tab to drop in a `package.json` / `requirements.txt` / lockfile and see Chainguard coverage across every dependency at once. Use the **malware** tab to browse, filter, and visualize the Chainguard malicious-package dataset (synced and cached locally to SQLite).
 
 ## Features
 
-- Five tabs: **npm**, **maven**, **pypi**, **bulk check**, **malware**
+- Package tabs: **npm**, **maven**, **pypi**, **nuget**, plus **bulk check** and **malware**
 - Side-by-side version comparison: public registry vs Chainguard
 - Built vs Secure Mirror badge per Chainguard version
 - Coverage summary: % of versions in Chainguard, broken down by Built vs Mirrored
@@ -63,6 +63,9 @@ chainctl auth pull-token --repository=java --parent=andrewd.dev --ttl=8760h
 
 # PyPI / Python
 chainctl auth pull-token --repository=python --parent=andrewd.dev --ttl=8760h
+
+# NuGet / .NET
+chainctl auth pull-token --repository=dotnet --parent=andrewd.dev --ttl=8760h
 ```
 
 Copy the username and password from the output into the corresponding fields in the settings panel.
@@ -88,6 +91,8 @@ The browser cannot talk to `libraries.cgr.dev` directly due to CORS restrictions
 Browser → GET /api/cgr/<pkg>                       → server.js → libraries.cgr.dev/javascript (Basic Auth)
 Browser → GET /api/cgr-java?group=..&artifact=     → server.js → libraries.cgr.dev/java (Basic Auth)
 Browser → GET /api/cgr-python/simple/<pkg>/        → server.js → libraries.cgr.dev/python/simple (Basic Auth)
+Browser → GET /api/cgr-nuget?package=<id>          → server.js → libraries.cgr.dev/dotnet/v3 (Basic Auth; service index → flat container)
+Browser → GET /api/cgr-nuget-catalog?package=<id>  → server.js → console-api Libraries catalog (built-from-source versions)
 Browser → GET /api/maven-metadata                  → server.js → repo1.maven.org (public)
 Browser → GET /api/maven-timestamps                → server.js → search.maven.org (public, CORS blocked)
 
@@ -105,4 +110,5 @@ Browser → GET  /api/malware.db                     → server.js (VACUUM INTO 
 
 Browser → GET registry.npmjs.org/<pkg>             (direct, CORS supported)
 Browser → GET pypi.org/pypi/<pkg>/json             (direct, CORS supported)
+Browser → GET api.nuget.org/v3/registration5-gz-semver2/<id>/index.json (direct, CORS supported)
 ```

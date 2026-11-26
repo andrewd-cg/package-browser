@@ -870,6 +870,22 @@ async function librariesCatalogVersions(id) {
   return items;
 }
 
+// NuGet v3 clients find the package-content (flat container) base address in
+// the feed's service index. It is the same for every caller, so resolve it once
+// on the first authorised request and keep it. Returns { url } or { status }.
+const NUGET_SERVICE_INDEX = 'https://libraries.cgr.dev/dotnet/v3/index.json';
+let nugetBaseCache = null;
+async function nugetPackageBase(headers) {
+  if (nugetBaseCache) return { url: nugetBaseCache };
+  const res = await fetch(NUGET_SERVICE_INDEX, { headers });
+  if (!res.ok) return { status: res.status };
+  const data = await res.json();
+  const entry = (data.resources || []).find(r => String(r['@type'] || '').startsWith('PackageBaseAddress'));
+  if (!entry?.['@id']) throw new Error('no PackageBaseAddress in service index');
+  nugetBaseCache = entry['@id'].endsWith('/') ? entry['@id'] : `${entry['@id']}/`;
+  return { url: nugetBaseCache };
+}
+
 // ── Libraries cooldown policy ───────────────────────────────────────────────
 // Chainguard withholds package versions younger than a per-ecosystem "cooldown"
 // window, measuring age to midnight UTC rather than the live clock: a version is
@@ -879,17 +895,18 @@ async function librariesCatalogVersions(id) {
 // so the UI can badge in-cooldown versions. Set LIBRARIES_ORG to the org name
 // or group UIDP to enable this; when unset the feature is off (no badges).
 const LIBRARIES_ORG = process.env.LIBRARIES_ORG || null;
-const POLICY_ECO_MAP = { JAVASCRIPT: 'npm', PYTHON: 'pypi', JAVA: 'maven' };
+const POLICY_ECO_MAP = { JAVASCRIPT: 'npm', PYTHON: 'pypi', JAVA: 'maven', DOTNET: 'nuget' };
 const POLICY_TTL = 5 * 60 * 1000;
 let policyCache = { at: 0, data: null };
 
 // Fallback cooldown windows for when the API returns no policy bindings — e.g. a
 // K8s workload identity that can't read Libraries policies. Per-ecosystem
-// COOLDOWN_DAYS_NPM/PYPI/MAVEN, else the uniform COOLDOWN_DAYS. (0/unset = none.)
+// COOLDOWN_DAYS_NPM/PYPI/MAVEN/NUGET, else the uniform COOLDOWN_DAYS. (0/unset = none.)
 const COOLDOWN_ENV = {
   npm: Number(process.env.COOLDOWN_DAYS_NPM) || null,
   pypi: Number(process.env.COOLDOWN_DAYS_PYPI) || null,
   maven: Number(process.env.COOLDOWN_DAYS_MAVEN) || null,
+  nuget: Number(process.env.COOLDOWN_DAYS_NUGET) || null,
 };
 const COOLDOWN_DAYS_DEFAULT = Number(process.env.COOLDOWN_DAYS) || null;
 
@@ -925,7 +942,7 @@ async function librariesPolicyData() {
     const fromApi = Object.keys(result.ecosystems);
     // Fill any ecosystem the API didn't return (e.g. identity lacks policy-read)
     // from the env fallback so the UI can still badge in-cooldown versions.
-    for (const eco of ['npm', 'pypi', 'maven']) {
+    for (const eco of ['npm', 'pypi', 'maven', 'nuget']) {
       if (result.ecosystems[eco]) continue;
       const days = COOLDOWN_ENV[eco] ?? COOLDOWN_DAYS_DEFAULT;
       if (days != null) result.ecosystems[eco] = { cooldownDays: days, policyName: 'env fallback', mode: 'DEFAULT' };
@@ -956,7 +973,7 @@ const canonName = n => (n || '').replace(/[:/]+/g, '/');
 // Authoritative per-version unblock times from the org's own blocked-pull events
 // (cooldown reason only). Sparse - only versions the org actually pulled. 60s memo.
 const AUTH_COOLDOWN_TTL = 60 * 1000;
-const POLICY_ENUM = { npm: 'JAVASCRIPT', pypi: 'PYTHON', maven: 'JAVA' };
+const POLICY_ENUM = { npm: 'JAVASCRIPT', pypi: 'PYTHON', maven: 'JAVA', nuget: 'DOTNET' };
 const authCooldownCache = new Map(); // `${eco} ${pkg}` -> { at, map }
 async function authoritativeCooldown(eco, pkg) {
   if (!LIBRARIES_ORG || !platformToken || !pkg) return {};
@@ -975,7 +992,7 @@ async function authoritativeCooldown(eco, pkg) {
       if (it.reason !== 'cooldown' || !it.unblocksAt) continue;
       if (POLICY_ENUM[eco] && it.ecosystem && it.ecosystem !== POLICY_ENUM[eco]) continue;
       const p = parsePurl(it.purl);
-      if (!p || canonName(p.name) !== want) continue;
+      if (!p || (eco === 'nuget' ? canonName(p.name).toLowerCase() !== want.toLowerCase() : canonName(p.name) !== want)) continue;
       map[p.version] = it.unblocksAt;
     }
     authCooldownCache.set(cacheKey, { at: Date.now(), map });
@@ -984,6 +1001,9 @@ async function authoritativeCooldown(eco, pkg) {
   }
   return map;
 }
+
+// UI ecosystem key → malware DB ecosystem name.
+const MALWARE_ECO_DB = { npm: 'npm', maven: 'Maven', pypi: 'PyPI', nuget: 'NuGet' };
 
 // Distinct-source facet cache (see /api/cgr-malware/sources).
 const SOURCES_TTL = 60 * 1000;
@@ -2080,6 +2100,45 @@ const server = Bun.serve({
       }
     }
 
+    // NuGet / .NET CGR proxy. libraries.cgr.dev/dotnet is one merged feed
+    // (built from source + upstream fallback), like /java/, so this lists every
+    // version Chainguard serves; the catalog route below says which were built.
+    // The flat-container base comes from the v3 service index rather than being
+    // hard-coded, as NuGet clients do. Returns { versions, base } with the
+    // upstream status passed through so the UI can tell 401 from 404.
+    if (url.pathname === '/api/cgr-nuget') {
+      const pkg = (url.searchParams.get('package') || '').trim().toLowerCase();
+      if (!pkg) return new Response('Missing package', { status: 400 });
+      const headers = await cgrHeaders(req);
+      const json = (body, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
+      try {
+        const base = await nugetPackageBase(headers);
+        if (base.status) return json({ error: `service index HTTP ${base.status}` }, base.status);
+        const res = await fetch(`${base.url}${encodeURIComponent(pkg)}/index.json`, { headers });
+        if (res.status === 404) return json({ versions: [], base: base.url }, 404);
+        if (!res.ok) return json({ error: `HTTP ${res.status}` }, res.status);
+        const data = await res.json();
+        return json({ versions: data.versions || [], base: base.url });
+      } catch (err) {
+        return json({ error: err.message }, 502);
+      }
+    }
+
+    // NuGet built-from-source versions via the Libraries catalog, as for Maven.
+    if (url.pathname === '/api/cgr-nuget-catalog') {
+      const pkg = (url.searchParams.get('package') || '').trim();
+      if (!pkg) return new Response('Missing package', { status: 400 });
+      if (!platformToken) {
+        return new Response(JSON.stringify({ versions: [], authRequired: true }), { headers: { 'Content-Type': 'application/json' } });
+      }
+      try {
+        const items = await librariesCatalogVersions(`nuget:${pkg.toLowerCase()}`);
+        return new Response(JSON.stringify({ versions: items.map(it => it.version) }), { headers: { 'Content-Type': 'application/json' } });
+      } catch (err) {
+        return new Response(JSON.stringify({ versions: [], error: err.message }), { status: 502, headers: { 'Content-Type': 'application/json' } });
+      }
+    }
+
     // Chainguard Libraries VEX — backported-fix statements for one package.
     if (url.pathname === '/api/cgr-vex') {
       const eco = url.searchParams.get('eco') || '';
@@ -2673,10 +2732,11 @@ const server = Bun.serve({
     if (url.pathname === '/api/cgr-malware/check') {
       const rawPkg = url.searchParams.get('package') || '';
       const ecoParam = url.searchParams.get('eco') || 'npm';
-      const ecoDbName = ecoParam === 'maven' ? 'Maven' : ecoParam === 'pypi' ? 'PyPI' : 'npm';
+      const ecoDbName = MALWARE_ECO_DB[ecoParam] || 'npm';
       // Maven coordinates are `group:artifact` upstream and in-DB, but the UI passes
       // `group/artifact` — normalise so both the lookup and reconcile match.
-      const pkg = ecoDbName === 'Maven' ? rawPkg.replace('/', ':') : rawPkg;
+      // NuGet ids are case-insensitive; the feed stores them lowercased.
+      const pkg = ecoDbName === 'Maven' ? rawPkg.replace('/', ':') : ecoDbName === 'NuGet' ? rawPkg.toLowerCase() : rawPkg;
       if (!pkg) return new Response(JSON.stringify({ rows: [], cooldown: {} }), { headers: { 'Content-Type': 'application/json' } });
 
       const readLocal = () => db.prepare(`
@@ -2710,10 +2770,10 @@ const server = Bun.serve({
     if (url.pathname === '/api/cgr-malware/bulk-check' && req.method === 'POST') {
       const body = await req.json().catch(() => ({}));
       const ecoParam = body.ecosystem || 'npm';
-      const ecoDbName = ecoParam === 'maven' ? 'Maven' : ecoParam === 'pypi' ? 'PyPI' : 'npm';
+      const ecoDbName = MALWARE_ECO_DB[ecoParam] || 'npm';
       // Maven coordinates are `group:artifact` (colon) upstream and in-DB; callers
       // may pass `group/artifact` (slash) — normalise so the IN() query matches.
-      const normName = n => (ecoDbName === 'Maven' ? n.replace('/', ':') : n);
+      const normName = n => (ecoDbName === 'Maven' ? n.replace('/', ':') : ecoDbName === 'NuGet' ? n.toLowerCase() : n);
       const names = Array.isArray(body.packages)
         ? [...new Set(body.packages.filter(n => typeof n === 'string' && n).map(normName))]
         : [];

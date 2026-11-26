@@ -19,6 +19,7 @@
   [data-active-tab="npm"]     { --accent: #7dd3fc; --accent-glow: rgba(125,211,252,0.15); }
   [data-active-tab="maven"]   { --accent: #86efac; --accent-glow: rgba(134,239,172,0.15); }
   [data-active-tab="pypi"]    { --accent: #fde68a; --accent-glow: rgba(253,230,138,0.15); }
+  [data-active-tab="nuget"]   { --accent: #c4b5fd; --accent-glow: rgba(196,181,253,0.15); }
   [data-active-tab="bulk"]    { --accent: #f9a8d4; --accent-glow: rgba(249,168,212,0.15); }
   [data-active-tab="malware"] { --accent: #fca5a5; --accent-glow: rgba(252,165,165,0.18); }
 
@@ -925,6 +926,7 @@
     <button class="tab-btn active" data-tab="npm">npm</button>
     <button class="tab-btn" data-tab="maven">maven</button>
     <button class="tab-btn" data-tab="pypi">pypi</button>
+    <button class="tab-btn" data-tab="nuget">nuget</button>
     <button class="tab-btn" data-tab="bulk">bulk check</button>
     <button class="tab-btn" data-tab="scan">Dependency Scan</button>
     <button class="tab-btn" data-tab="lag">Malware Detection</button>
@@ -978,6 +980,20 @@
       <button class="save-btn test-btn" id="pypi-test-btn" onclick="testCredsUI('pypi')">Test</button>
       <span class="save-status" id="pypi-save-status"></span>
       <code class="cred-hint">chainctl auth pull-token --repository=python --parent=&lt;ORG_NAME&gt; --ttl=8760h</code>
+      <button type="button" class="copy-btn cred-copy-btn" onclick="copyCredHint(this)">Copy</button>
+    </div>
+  </div>
+  <div class="settings-section">
+    <h2>nuget — Chainguard .NET (libraries.cgr.dev/dotnet)</h2>
+    <div class="settings-row">
+      <label for="nuget-cgr-user">Username</label>
+      <input type="text" id="nuget-cgr-user" placeholder="a3f7c92e1d048b5619ace7f23b840d12e5a9c671/82fb4c01d7e93a50" autocomplete="username">
+      <label for="nuget-cgr-pass" style="margin-left:0.5rem">Password / Token</label>
+      <input type="password" id="nuget-cgr-pass" placeholder="••••••••" autocomplete="current-password">
+      <button class="save-btn" id="nuget-save-btn" onclick="saveCreds('nuget')">Save</button>
+      <button class="save-btn test-btn" id="nuget-test-btn" onclick="testCredsUI('nuget')">Test</button>
+      <span class="save-status" id="nuget-save-status"></span>
+      <code class="cred-hint">chainctl auth pull-token --repository=dotnet --parent=&lt;ORG_NAME&gt; --ttl=8760h</code>
       <button type="button" class="copy-btn cred-copy-btn" onclick="copyCredHint(this)">Copy</button>
     </div>
   </div>
@@ -1060,6 +1076,27 @@
       <div class="status-placeholder">
         <svg width="40" height="40" viewBox="0 0 24 24" fill="none" stroke="#e2e8f0" stroke-width="1.5"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.35-4.35"/></svg>
         Enter a package name above to compare versions
+      </div>
+    </div>
+  </div>
+
+  <!-- nuget tab -->
+  <div id="tab-nuget" class="tab-pane">
+    <form class="search-box" id="nuget-form">
+      <input type="text" class="pkg-input" id="nuget-input" placeholder="Package id (e.g. Newtonsoft.Json, Serilog, Microsoft.Extensions.Logging)" autocomplete="off" spellcheck="false">
+      <button type="submit" class="fetch-btn" id="nuget-btn">Fetch versions</button>
+    </form>
+    <div class="filter-row">
+      <label class="filter-label"><input type="checkbox" id="nuget-show-all"> Show all versions</label>
+      <label class="filter-label"><input type="checkbox" id="nuget-show-prerelease"> Show pre-release (-alpha / -beta / -preview / -rc)</label>
+      <label class="filter-label"><input type="checkbox" id="nuget-show-unlisted"> Show unlisted</label>
+      <label class="filter-label"><input type="checkbox" id="nuget-show-malware" checked> Show malware</label>
+    </div>
+    <div class="banners" id="nuget-banners"></div>
+    <div class="results" id="nuget-results">
+      <div class="status-placeholder">
+        <svg width="40" height="40" viewBox="0 0 24 24" fill="none" stroke="#e2e8f0" stroke-width="1.5"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.35-4.35"/></svg>
+        Enter a NuGet package id above to compare versions
       </div>
     </div>
   </div>
@@ -1458,6 +1495,12 @@ const SORT_COLS = {
     cgrType:   { cmp: (a, b) => ((a.cgrPlatforms?.wheelCount || 0) > 0 ? 1 : 0) - ((b.cgrPlatforms?.wheelCount || 0) > 0 ? 1 : 0), defaultDir: -1 },
     cgrBuiltAt:{ cmp: (a, b) => (Date.parse(a.cgrBuiltAt) || 0) - (Date.parse(b.cgrBuiltAt) || 0), defaultDir: -1 },
   },
+  nuget: {
+    version:   { cmp: (a, b) => nugetVersionCompare(a.version, b.version),                 defaultDir: -1 },
+    published: { cmp: (a, b) => (Date.parse(a.published) || 0) - (Date.parse(b.published) || 0), defaultDir: -1 },
+    inNuget:   { cmp: (a, b) => (a.inNuget ? 1 : 0) - (b.inNuget ? 1 : 0),                 defaultDir: -1 },
+    cgrType:   { cmp: (a, b) => (a.cgrType === 'built' ? 2 : a.cgrType ? 1 : 0) - (b.cgrType === 'built' ? 2 : b.cgrType ? 1 : 0), defaultDir: -1 },
+  },
   bulk: {
     pkg:        { cmp: (a, b) => a.pkg.localeCompare(b.pkg),                               defaultDir:  1 },
     requested:  { cmp: (a, b) => (a.requestedVersion || '').localeCompare(b.requestedVersion || ''), defaultDir: 1 },
@@ -1498,6 +1541,7 @@ const TAB_RERENDERS = {
   npm:   () => state.npm.lastData   && npmRenderTable(state.npm.lastData),
   maven: () => state.maven.lastData && mavenRenderTable(state.maven.lastData),
   pypi:  () => state.pypi.lastData  && pypiRenderTable(state.pypi.lastData),
+  nuget: () => state.nuget.lastData && nugetRenderTable(state.nuget.lastData),
   bulk:  () => state.bulk.lastData  && bulkRenderTable(state.bulk.lastData.results, null, state.bulk.lastData.ecosystem),
 };
 
@@ -1527,7 +1571,7 @@ function copyToClipboard(text, btn) {
 // packageName (server-side) but ignores `version`, so the generated command
 // returns every flagged version for the package. Maven package names use the
 // `group:artifact` form upstream (npm/pypi are the bare name).
-function malwareApiEcoName(eco) { return eco === 'maven' ? 'Maven' : eco === 'pypi' ? 'PyPI' : 'npm'; }
+function malwareApiEcoName(eco) { return { maven: 'Maven', pypi: 'PyPI', nuget: 'NuGet' }[eco] || 'npm'; }
 
 function buildMalwareCurl(eco, pkg) {
   const apiName = malwareApiEcoName(eco);
@@ -1563,6 +1607,13 @@ function buildVersionsCurl(eco, pkg) {
   if (eco === 'pypi') {
     // The simple index 301s a non-normalized name, so normalize it up front.
     return `curl -s ${REGISTRY_CURL_AUTH} 'https://libraries.cgr.dev/python/simple/${encodeURIComponent(pep503(pkg))}/'`;
+  }
+  if (eco === 'nuget') {
+    // NuGet clients find the package-content base in the service index, then
+    // list versions from <base>/<lowercased id>/index.json.
+    const id = encodeURIComponent(pkg.toLowerCase());
+    return `BASE=$(curl -s ${REGISTRY_CURL_AUTH} 'https://libraries.cgr.dev/dotnet/v3/index.json' | jq -r '[.resources[] | select(."@type" | startswith("PackageBaseAddress"))][0]."@id"') && ` +
+      `curl -s ${REGISTRY_CURL_AUTH} "\${BASE%/}/${id}/index.json" | jq -r '.versions[]'`;
   }
   // The raw packument runs to megabytes, so keep just the version keys.
   return `curl -s ${REGISTRY_CURL_AUTH} 'https://libraries.cgr.dev/javascript/${encodeURIComponent(pkg)}' | jq -r '.versions | keys[]'`;
@@ -1870,6 +1921,7 @@ const CREDS = {
   npm:   { user: 'cgr-npm-user',   pass: 'cgr-npm-pass'   },
   maven: { user: 'cgr-maven-user', pass: 'cgr-maven-pass' },
   pypi:  { user: 'cgr-pypi-user',  pass: 'cgr-pypi-pass'  },
+  nuget: { user: 'cgr-nuget-user', pass: 'cgr-nuget-pass' },
 };
 
 function getPlatformToken() { return localStorage.getItem('cgr-platform-token') || ''; }
@@ -1998,9 +2050,10 @@ const TEST_ENDPOINTS = {
   npm:   () => '/api/cgr/express',
   maven: () => '/api/cgr-java?group=org.springframework.boot&artifact=spring-boot&repo=java',
   pypi:  () => '/api/cgr-python/simple/requests/',
+  nuget: () => '/api/cgr-nuget?package=newtonsoft.json',
 };
 
-const credStatus = { npm: null, maven: null, pypi: null };
+const credStatus = { npm: null, maven: null, pypi: null, nuget: null };
 
 function setStatus(eco, kind, text) {
   const el = document.getElementById(`${eco}-save-status`);
@@ -2125,6 +2178,7 @@ const state = {
   npm:   { lastData: null, lastSnapshot: null, sort: { key: 'published', dir: -1 } },
   maven: { lastData: null, lastSnapshot: null, sort: { key: 'published', dir: -1 }, statFilter: null },
   pypi:  { lastData: null, lastSnapshot: null, sort: { key: 'published', dir: -1 } },
+  nuget: { lastData: null, lastSnapshot: null, sort: { key: 'published', dir: -1 }, statFilter: null },
   bulk:  { lastData: null,                     sort: { key: 'pkg',     dir:  1 } },
   scan:  { packages: null },
 };
@@ -3477,6 +3531,327 @@ document.getElementById('pypi-form').addEventListener('submit', async (e) => {
     pypiRenderTable(data);
   } catch (err) {
     document.getElementById('pypi-results').innerHTML = `<div class="status-placeholder">Unexpected error: ${escHtml(err.message)}</div>`;
+  } finally {
+    btn.disabled = false;
+  }
+});
+
+// ── nuget tab ─────────────────────────────────────────────────────────────────
+// libraries.cgr.dev/dotnet is a single merged feed (built from source + upstream
+// fallback), so like Maven the registry index lists everything Chainguard serves
+// and the Libraries catalog says which of those were built from source. NuGet
+// versions are case-insensitive; rows are keyed by the lowercased version (as
+// the flat container reports it) and display nuget.org's spelling.
+
+// NuGet SemVer 2: up to four numeric parts, optional -prerelease, +metadata ignored.
+function nugetVersionParts(v) {
+  const [core, pre = null] = v.split('+')[0].split(/-(.*)/s);
+  const nums = core.split('.').map(n => parseInt(n, 10) || 0);
+  while (nums.length < 4) nums.push(0);
+  return { nums, pre: pre ? pre.toLowerCase().split('.') : null };
+}
+function nugetVersionCompare(a, b) {
+  const ap = nugetVersionParts(a), bp = nugetVersionParts(b);
+  for (let i = 0; i < 4; i++) if (ap.nums[i] !== bp.nums[i]) return ap.nums[i] - bp.nums[i];
+  if (!ap.pre && !bp.pre) return 0;
+  if (!ap.pre) return 1;   // release sorts after its pre-releases
+  if (!bp.pre) return -1;
+  const len = Math.max(ap.pre.length, bp.pre.length);
+  for (let i = 0; i < len; i++) {
+    const x = ap.pre[i], y = bp.pre[i];
+    if (x === undefined) return -1;
+    if (y === undefined) return 1;
+    const xn = /^\d+$/.test(x), yn = /^\d+$/.test(y);
+    if (xn && yn) { if (+x !== +y) return +x - +y; }
+    else if (xn) return -1;
+    else if (yn) return 1;
+    else if (x !== y) return x < y ? -1 : 1;
+  }
+  return 0;
+}
+function nugetIsPrerelease(v) { return v.split('+')[0].includes('-'); }
+
+// nuget.org registration index: every version with its publish time and listed
+// flag. Small packages inline their pages; large ones link them. Sends CORS.
+async function nugetFetchRegistration(id) {
+  const base = 'https://api.nuget.org/v3/registration5-gz-semver2';
+  const res = await fetch(`${base}/${encodeURIComponent(id.toLowerCase())}/index.json`);
+  if (!res.ok) { const e = new Error(`HTTP ${res.status}`); e.status = res.status; throw e; }
+  const index = await res.json();
+  const pages = await Promise.all((index.items || []).map(async page => {
+    if (page.items) return page.items;
+    const r = await fetch(page['@id']);
+    if (!r.ok) throw new Error(`HTTP ${r.status} fetching ${page['@id']}`);
+    return (await r.json()).items || [];
+  }));
+  const out = [];
+  for (const leaf of pages.flat()) {
+    const ce = leaf.catalogEntry || {};
+    if (!ce.version) continue;
+    out.push({
+      version: ce.version,
+      id: ce.id || id,
+      // nuget.org reports 1900-01-01 for unlisted versions — not a real date.
+      published: ce.published && !ce.published.startsWith('1900-01-01') ? ce.published : null,
+      listed: ce.listed !== false,
+    });
+  }
+  return out;
+}
+
+async function nugetFetchCgr(id) {
+  const { user, pass } = getCreds('nuget');
+  const headers = user ? { 'x-cgr-user': user, 'x-cgr-pass': pass } : {};
+  const res = await fetch(`/api/cgr-nuget?${new URLSearchParams({ package: id })}`, { headers });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) { const e = new Error(data.error || `HTTP ${res.status}`); e.status = res.status; e.base = data.base; throw e; }
+  return data;
+}
+
+async function nugetFetchCatalog(id) {
+  const res = await fetch(`/api/cgr-nuget-catalog?${new URLSearchParams({ package: id })}`);
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) { const e = new Error(data.error || `HTTP ${res.status}`); e.status = res.status; throw e; }
+  return data;
+}
+
+function nugetShowLoading(name) {
+  document.getElementById('nuget-results').innerHTML = `
+    <div class="status-placeholder">
+      <div style="font-size:0.9rem;color:#64748b;margin-bottom:1rem">Fetching versions for <strong style="color:#1a1a2e">${escHtml(name)}</strong></div>
+      <div class="fetch-steps">
+        <div class="fetch-step" id="step-nuget"><span class="step-icon pending"></span>nuget.org (versions)</div>
+        <div class="fetch-step" id="step-nuget-built"><span class="step-icon pending"></span>Chainguard Built</div>
+        <div class="fetch-step" id="step-nuget-cgr"><span class="step-icon pending"></span>Chainguard Fallback</div>
+      </div>
+    </div>`;
+  document.getElementById('nuget-banners').innerHTML = '';
+}
+
+async function nugetLookup(id) {
+  const track = (promise, stepId) => promise.then(
+    v => { updateStep(stepId, 'done'); return v; },
+    e => { updateStep(stepId, 'fail'); return Promise.reject(e); }
+  );
+  const [regRes, builtRes, cgrRes, malRes] = await Promise.allSettled([
+    track(nugetFetchRegistration(id), 'step-nuget'),
+    track(nugetFetchCatalog(id), 'step-nuget-built'),
+    track(nugetFetchCgr(id), 'step-nuget-cgr'),
+    fetch(`/api/cgr-malware/check?package=${encodeURIComponent(id)}&eco=nuget`).then(r => r.json()),
+  ]);
+
+  const reg = regRes.status === 'fulfilled' ? regRes.value : [];
+  const regByKey = new Map(reg.map(r => [r.version.toLowerCase(), r]));
+  const catalog = builtRes.status === 'fulfilled' ? builtRes.value : { versions: [] };
+  const builtSet = new Set((catalog.versions || []).map(v => v.toLowerCase()));
+  const cgr = cgrRes.status === 'fulfilled' ? cgrRes.value : { versions: [] };
+  const cgrSet = new Set((cgr.versions || []).map(v => v.toLowerCase()));
+  // A 404 from the feed just means Chainguard serves no version of it.
+  const cgrError = cgrRes.status === 'rejected' && cgrRes.reason.status !== 404 ? cgrRes.reason : null;
+  const cgrBase = cgr.base || (cgrRes.status === 'rejected' ? cgrRes.reason.base : null) || null;
+
+  const malRows = malRes.status === 'fulfilled' ? (malRes.value.rows || []) : [];
+  const malCooldown = malRes.status === 'fulfilled' ? (malRes.value.cooldown || {}) : {};
+  const malByVersion = new Map();
+  const malPackageWide = [];
+  for (const m of malRows) {
+    if (m.scope === 'package' || !m.version) malPackageWide.push(m);
+    else malByVersion.set(m.version.toLowerCase(), m);
+  }
+  const cooldownByKey = new Map(Object.entries(malCooldown).map(([v, t]) => [v.toLowerCase(), t]));
+
+  const keys = new Set([...regByKey.keys(), ...builtSet, ...cgrSet]);
+  const display = k => regByKey.get(k)?.version || [...(catalog.versions || [])].find(v => v.toLowerCase() === k) || k;
+  const sorted = [...keys].sort((a, b) => nugetVersionCompare(display(b), display(a)));
+  const listedReleases = reg.filter(r => r.listed && !nugetIsPrerelease(r.version)).map(r => r.version).sort(nugetVersionCompare);
+  const latest = listedReleases.at(-1) || reg.filter(r => r.listed).map(r => r.version).sort(nugetVersionCompare).at(-1) || null;
+  const name = reg[0]?.id || id; // nuget.org's canonical casing
+
+  return {
+    name, id: id.toLowerCase(), latest, cgrBase,
+    rows: sorted.map(k => {
+      const r = regByKey.get(k);
+      return {
+        version: display(k), key: k,
+        published: r?.published || null,
+        inNuget: !!r,
+        listed: r ? r.listed : true,
+        // The feed is the serving view; the catalog alone is authoritative for
+        // "built". A built version is served even if the feed index lags.
+        cgrType: builtSet.has(k) ? 'built' : cgrSet.has(k) ? 'mirror' : null,
+        malware: malByVersion.get(k) || (malPackageWide[0] ? { ...malPackageWide[0], _packageWide: true } : null),
+        cooldownUntil: cooldownByKey.get(k) || null,
+      };
+    }),
+    regError: regRes.status === 'rejected' ? regRes.reason : null,
+    cgrError,
+    builtError: builtRes.status === 'rejected' ? builtRes.reason : null,
+    catalogAuthRequired: catalog.authRequired === true,
+    catalogError: catalog.error || null,
+  };
+}
+
+const NUGET_STAT_PRED = {
+  registry: r => r.inNuget,
+  cgr:      r => !!r.cgrType,
+  built:    r => r.cgrType === 'built',
+  mirror:   r => r.cgrType === 'mirror',
+};
+const NUGET_STAT_LABELS = { registry: 'nuget.org', cgr: 'In Chainguard', built: 'Built from Source', mirror: 'Scanned Upstream' };
+
+// Rows the stats count: pre-release and unlisted filters apply, the top-50 cap doesn't.
+function nugetStatRows(rows) {
+  let out = rows;
+  if (!document.getElementById('nuget-show-prerelease').checked) out = out.filter(r => !nugetIsPrerelease(r.version));
+  if (!document.getElementById('nuget-show-unlisted').checked) out = out.filter(r => r.listed);
+  return out;
+}
+
+function nugetApplyFilters(rows) {
+  let out = nugetStatRows(rows);
+  const sf = state.nuget.statFilter;
+  if (sf && NUGET_STAT_PRED[sf]) out = out.filter(NUGET_STAT_PRED[sf]);
+  if (!document.getElementById('nuget-show-all').checked) out = out.slice(0, 50);
+  return out;
+}
+
+function nugetRenderBanners(data) {
+  const { name, regError, cgrError, builtError, catalogAuthRequired, catalogError } = data;
+  const container = document.getElementById('nuget-banners');
+  container.innerHTML = '';
+  const add = (cls, msg) => { const b = document.createElement('div'); b.className = `banner ${cls}`; b.textContent = msg; container.appendChild(b); };
+  if (regError) add(regError.status === 404 ? 'warn' : 'error', `nuget.org: ${regError.status === 404 ? `"${name}" not found` : regError.message}`);
+  if (cgrError)
+    add(cgrError.status === 401 || cgrError.status === 403 ? 'error' : 'warn',
+      cgrError.status === 401 ? 'libraries.cgr.dev: Unauthorized — check NuGet credentials in Settings'
+      : cgrError.status === 403 ? 'libraries.cgr.dev: Access denied (403) — generate a dotnet pull token, and check .NET is enabled for your org'
+      : `libraries.cgr.dev (dotnet): ${cgrError.message}`);
+  if (catalogAuthRequired)
+    add('warn', 'Built-from-Source detection needs a platform token — set one in Settings. Versions are shown as Scanned Upstream where the feed has them.');
+  else if (catalogError) add('warn', `Libraries catalog: ${catalogError}`);
+  else if (builtError) add('warn', `Libraries catalog: ${builtError.message}`);
+}
+
+function nugetCgrUrl(data, row) {
+  if (!row.cgrType || !data.cgrBase) return null;
+  return `${data.cgrBase}${data.id}/${row.key}/${data.id}.${row.key}.nupkg`;
+}
+
+function nugetRenderTable(data) {
+  const { name, latest, rows: allRows } = data;
+  const el = document.getElementById('nuget-results');
+  if (allRows.length === 0) {
+    el.innerHTML = `<div class="status-placeholder">No versions found for <strong>${escHtml(name)}</strong></div>`;
+    return;
+  }
+  const rows = applySort('nuget', nugetApplyFilters(allRows));
+
+  const statRows  = nugetStatRows(allRows);
+  const total     = statRows.length;
+  const regCount  = statRows.filter(r => r.inNuget).length;
+  const cgrBuilt  = statRows.filter(r => r.cgrType === 'built').length;
+  const cgrMirror = statRows.filter(r => r.cgrType === 'mirror').length;
+  const cgrCount  = cgrBuilt + cgrMirror;
+  const sf = state.nuget.statFilter;
+  const filterTotal = sf && NUGET_STAT_PRED[sf] ? statRows.filter(NUGET_STAT_PRED[sf]).length : total;
+  const countNote = rows.length < filterTotal ? `showing ${rows.length} of ${filterTotal}` : `${filterTotal} version${filterTotal !== 1 ? 's' : ''}`;
+  const { cgrPct, builtPct, mirrorPct, html: statsH } = statsHtml('nuget.org', regCount, cgrCount, total, cgrBuilt, cgrMirror, { filterable: true, active: sf });
+  const pkgUrl = `https://www.nuget.org/packages/${encodeURIComponent(name)}#versions-body-tab`;
+
+  let html = `
+    <div class="results-header">
+      <div class="results-title stacked">
+        <a class="pkg-name" href="${escHtml(pkgUrl)}" target="_blank" rel="noopener">${escHtml(name)}</a>
+        <span class="count">${escHtml(countNote)}${sf ? ` · <button class="filter-chip" data-clear-stat title="Clear filter">${escHtml(NUGET_STAT_LABELS[sf])} ✕</button>` : ''}</span>
+        <div class="curl-btn-row">${malwareCurlBtn('nuget', data.id)}${versionsCurlBtn('nuget', data.id)}</div>
+      </div>
+      <div class="header-right">
+        ${statsH}
+        <button class="copy-btn" id="nuget-copy-btn" onclick="nugetCopyResults()">Copy results</button>
+      </div>
+    </div>
+    <div class="table-wrap"><table>
+      <thead><tr>${sortableTh('nuget','version','Version')}${sortableTh('nuget','published','Published')}${sortableTh('nuget','inNuget','nuget.org','text-align:center')}${sortableTh('nuget','cgrType','Chainguard','text-align:center')}</tr></thead>
+      <tbody>`;
+
+  const showMalware = document.getElementById('nuget-show-malware').checked;
+  for (const row of rows) {
+    const isLatest = row.version === latest;
+    const regUrl = row.inNuget ? `https://www.nuget.org/packages/${encodeURIComponent(name)}/${encodeURIComponent(row.version)}` : null;
+    const cgrUrl = nugetCgrUrl(data, row);
+    const unlisted = row.inNuget && !row.listed
+      ? '<span class="badge-cooldown" data-tip="Unlisted on nuget.org — hidden from search but still restorable by exact version">unlisted</span>' : '';
+    html += `<tr${isLatest ? ' class="latest"' : ''}>`;
+    html += `<td><div class="version-cell"><code>${escHtml(row.version)}</code>${isLatest ? '<span class="badge-latest">latest</span>' : ''}${unlisted}${showMalware ? malwareBadgeHtml(row.malware) : ''}</div></td>`;
+    html += publishedCell(row.published);
+    html += `<td class="check-cell">${checkCell(regUrl)}</td>`;
+    // Without the feed's base address (feed lookup failed) a catalog-built
+    // version still gets its badge, just no download link.
+    const cgrBody = cgrUrl ? cgrCheckCell(row.cgrType, cgrUrl, 'nuget')
+      : cgrCheckCell(row.cgrType, '#', 'nuget').replace(/<a [^>]*>✓<\/a>/, '<span class="check-link">✓</span>');
+    html += `<td class="check-cell">${cgrBody}${row.cgrType ? '' : cooldownBadgeHtml('nuget', row.published, row.cooldownUntil)}</td>`;
+    html += `</tr>`;
+  }
+  html += `</tbody></table></div>`;
+  el.innerHTML = html;
+
+  state.nuget.lastSnapshot = { name, countNote, total, regCount, cgrCount, cgrPct, cgrBuilt, builtPct, cgrMirror, mirrorPct, rows, latest };
+}
+
+function nugetCopyResults() {
+  const s = state.nuget.lastSnapshot;
+  if (!s) return;
+  const { name, countNote, total, regCount, cgrCount, cgrPct, cgrBuilt, builtPct, cgrMirror, mirrorPct, rows, latest } = s;
+  const lines = [
+    `${name} — ${countNote}`,
+    `nuget.org: ${regCount}  |  Chainguard: ${cgrPct}% (${cgrCount}/${total})  |  Built from Source: ${builtPct}% (${cgrBuilt}/${total})  |  Scanned Upstream: ${mirrorPct}% (${cgrMirror}/${total})`,
+    '',
+  ];
+  const vw = Math.max(7, ...rows.map(r => r.version.length + (r.version === latest ? 9 : 0))) + 2;
+  const dw = Math.max(9, ...rows.map(r => r.published ? formatDateUTC(r.published).length : 0)) + 2;
+  lines.push('Version'.padEnd(vw) + 'Published'.padEnd(dw) + 'nuget.org'.padEnd(12) + 'Chainguard');
+  lines.push('─'.repeat(vw + dw + 22));
+  for (const row of rows) {
+    lines.push((row.version + (row.version === latest ? ' (latest)' : '')).padEnd(vw) + (row.published ? formatDateUTC(row.published) : '—').padEnd(dw) + (row.inNuget ? '✓' : '✗').padEnd(12) + (!row.cgrType ? '✗' : row.cgrType === 'built' ? '✓ Built from Source' : '✓ Scanned Upstream'));
+  }
+  copyToClipboard(lines.join('\n'), document.getElementById('nuget-copy-btn'));
+}
+
+for (const id of ['nuget-show-all', 'nuget-show-prerelease', 'nuget-show-unlisted', 'nuget-show-malware']) {
+  document.getElementById(id).addEventListener('change', () => { if (state.nuget.lastData) nugetRenderTable(state.nuget.lastData); });
+}
+
+function nugetToggleStatFilter(key) {
+  if (!state.nuget.lastData) return;
+  state.nuget.statFilter = state.nuget.statFilter === key ? null : key;
+  nugetRenderTable(state.nuget.lastData);
+}
+document.getElementById('nuget-results').addEventListener('click', (e) => {
+  if (e.target.closest('[data-clear-stat]')) { state.nuget.statFilter = null; if (state.nuget.lastData) nugetRenderTable(state.nuget.lastData); return; }
+  const box = e.target.closest('.stat-clickable[data-stat]');
+  if (box) nugetToggleStatFilter(box.dataset.stat);
+});
+document.getElementById('nuget-results').addEventListener('keydown', (e) => {
+  if (e.key !== 'Enter' && e.key !== ' ') return;
+  const box = e.target.closest('.stat-clickable[data-stat]');
+  if (box) { e.preventDefault(); nugetToggleStatFilter(box.dataset.stat); }
+});
+
+document.getElementById('nuget-form').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const id = document.getElementById('nuget-input').value.trim();
+  if (!id) return;
+  const btn = document.getElementById('nuget-btn');
+  btn.disabled = true;
+  state.nuget.statFilter = null;
+  nugetShowLoading(id);
+  try {
+    const data = await nugetLookup(id);
+    state.nuget.lastData = data;
+    nugetRenderBanners(data);
+    nugetRenderTable(data);
+  } catch (err) {
+    document.getElementById('nuget-results').innerHTML = `<div class="status-placeholder">Unexpected error: ${escHtml(err.message)}</div>`;
   } finally {
     btn.disabled = false;
   }
