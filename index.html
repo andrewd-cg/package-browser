@@ -22,6 +22,40 @@
   [data-active-tab="nuget"]   { --accent: #c4b5fd; --accent-glow: rgba(196,181,253,0.15); }
   [data-active-tab="bulk"]    { --accent: #f9a8d4; --accent-glow: rgba(249,168,212,0.15); }
   [data-active-tab="malware"] { --accent: #fca5a5; --accent-glow: rgba(252,165,165,0.18); }
+  [data-active-tab="policies"] { --accent: #fdba74; --accent-glow: rgba(253,186,116,0.18); }
+
+  /* Policies tab */
+  .pol-section { margin-bottom: 1rem; }
+  .pol-section .results-header h2 { font-size: 0.95rem; font-weight: 600; }
+  .pol-sub { font-size: 0.78rem; color: #64748b; }
+  table.pol-table td, table.pol-table th { padding: 7px 12px; font-size: 0.82rem; }
+  table.pol-table tr.pol-row { cursor: pointer; }
+  table.pol-table tr.pol-row.selected { background: #fff7ed; }
+  .pol-cell-name { display: block; font-size: 0.72rem; color: #64748b; }
+  .pol-days { font-weight: 600; }
+  .pol-days.off { color: #b91c1c; }
+  .pol-mode { font-size: 0.65rem; font-weight: 600; padding: 1px 5px; border-radius: 4px; background: #e0e7ff; color: #3730a3; margin-left: 4px; }
+  .pol-tag { white-space: nowrap; font-size: 0.65rem; font-weight: 600; padding: 1px 5px; border-radius: 4px; background: #f1f5f9; color: #475569; }
+  .pol-tag.customer { background: #fef3c7; color: #92400e; }
+  .pol-muted { color: #94a3b8; }
+  .pol-table select, .pol-table input[type="text"], .pol-table input[type="number"], .pol-form input {
+    border: 1px solid #cbd5e1; border-radius: 6px; padding: 4px 8px; font: inherit; font-size: 0.82rem; background: #fff;
+  }
+  .pol-table input[type="number"] { width: 5.5rem; }
+  .pol-btn { font: inherit; font-size: 0.75rem; padding: 3px 10px; border-radius: 6px; border: 1px solid #cbd5e1; background: #f8fafc; color: #334155; cursor: pointer; white-space: nowrap; }
+  .pol-btn:hover { background: #e2e8f0; }
+  .pol-btn:disabled { opacity: 0.5; cursor: default; }
+  .pol-btn.danger { border-color: #fecaca; background: #fef2f2; color: #b91c1c; }
+  .pol-btn.danger:hover { background: #fee2e2; }
+  .pol-form { display: flex; gap: 0.5rem; flex-wrap: wrap; align-items: center; padding: 0.75rem 1.25rem; border-top: 1px solid #e2e8f0; font-size: 0.82rem; }
+  .pol-lists { background: #f8fafc; }
+  .pol-lists td { padding: 0.75rem 1.25rem; }
+  .pol-list-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 1.25rem; }
+  .pol-list-grid h3 { font-size: 0.75rem; text-transform: uppercase; letter-spacing: 0.05em; color: #64748b; margin-bottom: 0.4rem; }
+  .pol-entry { display: flex; align-items: center; gap: 0.5rem; font-family: 'SFMono-Regular', Consolas, monospace; font-size: 0.76rem; padding: 2px 0; }
+  .pol-entry .pol-flags { font-family: inherit; color: #64748b; }
+  .pol-add { display: flex; gap: 0.4rem; flex-wrap: wrap; align-items: center; margin-top: 0.5rem; font-size: 0.78rem; }
+  .pol-add input[type="text"] { flex: 1; min-width: 12rem; }
 
   .mal-bar {
     display: flex;
@@ -931,6 +965,7 @@
     <button class="tab-btn" data-tab="scan">Dependency Scan</button>
     <button class="tab-btn" data-tab="lag">Malware Detection</button>
     <button class="tab-btn" data-tab="vex">Backported CVE Remediation</button>
+    <button class="tab-btn" data-tab="policies">Policies</button>
   </nav>
   <button id="settings-btn" title="Settings" aria-label="Settings">
     <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
@@ -1385,7 +1420,18 @@
     <div class="banners" id="lag-banners"></div>
   </div>
 
-  <!-- backported CVE remediation (VEX) tab -->
+  <!-- policies tab -->
+  <div id="tab-policies" class="tab-pane">
+    <div class="mal-bar">
+      <span style="font-size:0.82rem;color:#64748b;">Libraries policies for every organization the server's chainctl identity can read. Click an organization to change its bindings and policies.</span>
+      <button class="pol-btn" id="pol-refresh">Refresh</button>
+    </div>
+    <div class="banners" id="pol-banners"></div>
+    <div class="results pol-section" id="pol-overview"></div>
+    <div id="pol-detail"></div>
+  </div>
+
+  <!-- vex tab -->
   <div id="tab-vex" class="tab-pane">
     <div class="mal-bar">
       <span style="font-size:0.82rem;color:#64748b;">Chainguard rebuilds upstream releases with security fixes backported. Source: <a href="https://libraries.cgr.dev/openvex/v1/all.json" target="_blank" rel="noopener" style="color:#3b82f6;">OpenVEX feed</a>.</span>
@@ -2165,8 +2211,8 @@ tabBtns.forEach(btn => {
     tabBtns.forEach(b => b.classList.toggle('active', b === btn));
     document.querySelectorAll('.tab-pane').forEach(p => p.classList.toggle('active', p.id === `tab-${tab}`));
     document.body.dataset.activeTab = tab;
-    const TAB_LABELS = { lag: 'Malware Detection', bulk: 'bulk check', scan: 'Dependency Scan', vex: 'Backported CVE Remediation' };
-    const HIDE_SUFFIX = new Set(['lag', 'scan', 'vex']);
+    const TAB_LABELS = { lag: 'Malware Detection', bulk: 'bulk check', scan: 'Dependency Scan', vex: 'Backported CVE Remediation', policies: 'Libraries Policies' };
+    const HIDE_SUFFIX = new Set(['lag', 'scan', 'vex', 'policies']);
     tabLabel.textContent = TAB_LABELS[tab] ?? tab;
     document.getElementById('tab-suffix').style.display = HIDE_SUFFIX.has(tab) ? 'none' : '';
   });
@@ -6454,6 +6500,249 @@ document.querySelector('[data-tab="lag"]').addEventListener('click', () => {
   lagLoadSourceChips();
   if (!document.getElementById('lag-chart-svg').innerHTML) { lagLoadStats(); ffLoadStats(); lagLoadTable(); }
   else if (!document.getElementById('lag-table-results').innerHTML) lagLoadTable();
+});
+// ── Policies tab ──────────────────────────────────────────────────────────────
+
+const POL_ECOS = [['JAVASCRIPT', 'npm'], ['PYTHON', 'PyPI'], ['JAVA', 'Maven'], ['DOTNET', 'NuGet'], ['GO', 'Go']];
+const POL_ECO_LABEL = Object.fromEntries(POL_ECOS);
+const polState = { overview: null, canWrite: false, org: null, data: null, open: new Set() };
+
+const polDays = d => d == null ? 'default' : d === 0 ? 'off' : `${d}d`;
+const polDaysHtml = d => `<span class="pol-days${d === 0 ? ' off' : ''}">${polDays(d)}</span>`;
+
+async function polFetch(url, opts) {
+  const res = await fetch(url, opts);
+  const body = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(body.error || `HTTP ${res.status}`);
+  return body;
+}
+
+function polBanner(kind, msg) {
+  document.getElementById('pol-banners').innerHTML = msg ? `<div class="banner ${kind}">${escHtml(msg)}</div>` : '';
+}
+
+async function polLoadOverview(refresh = false) {
+  const el = document.getElementById('pol-overview');
+  if (!polState.overview) el.innerHTML = `<div class="status-placeholder">Loading policies for each organization…</div>`;
+  try {
+    const d = await polFetch(`/api/policies/overview${refresh ? '?refresh=1' : ''}`);
+    polState.overview = d.orgs;
+    polState.canWrite = d.canWrite;
+    polRenderOverview();
+    if (!d.canWrite) polBanner('info', 'Read-only: the server accepts policy changes only from localhost, or from anywhere when started with POLICY_ADMIN=1.');
+  } catch (err) {
+    el.innerHTML = '';
+    polBanner('error', `Could not load policies: ${err.message}`);
+  }
+}
+
+function polRenderOverview() {
+  const rows = polState.overview.map(o => {
+    const sel = polState.org?.id === o.id ? ' selected' : '';
+    const name = `${escHtml(o.name)}${o.customer ? ' <span class="pol-tag customer">customer</span>' : ''}`;
+    if (o.error) return `<tr class="pol-row${sel}" data-org="${escHtml(o.id)}"><td>${name}</td><td colspan="${POL_ECOS.length}" class="pol-muted">Not readable (${escHtml(o.error)})</td></tr>`;
+    const cells = POL_ECOS.map(([eco]) => {
+      const bs = o.bindings.filter(b => b.ecosystem === eco).sort((a, b) => a.mode.localeCompare(b.mode));
+      if (!bs.length) return `<td class="pol-muted">—</td>`;
+      return `<td>${bs.map(b => `<div>${polDaysHtml(b.cooldownDays)}${b.mode === 'PREVIEW' ? '<span class="pol-mode">PREVIEW</span>' : ''}<span class="pol-cell-name">${escHtml(b.policyName || b.policy)}</span></div>`).join('')}</td>`;
+    }).join('');
+    return `<tr class="pol-row${sel}" data-org="${escHtml(o.id)}"><td>${name}</td>${cells}</tr>`;
+  }).join('');
+  document.getElementById('pol-overview').innerHTML = `
+    <div class="results-header"><div class="results-title stacked"><h2>Cooldown by organization</h2>
+      <span class="pol-sub">Each cell shows the bound policy's cooldown. "default" inherits the Chainguard 7-day window; "off" disables the cooldown; "—" means no binding.</span></div></div>
+    <div class="table-wrap"><table class="pol-table"><thead><tr><th>Organization</th>${POL_ECOS.map(([, l]) => `<th>${l}</th>`).join('')}</tr></thead><tbody>${rows}</tbody></table></div>`;
+}
+
+async function polSelectOrg(id) {
+  const org = polState.overview.find(o => o.id === id);
+  if (!org) return;
+  if (polState.org?.id !== id) polState.open.clear();
+  polState.org = org;
+  polRenderOverview();
+  const el = document.getElementById('pol-detail');
+  if (!polState.data || polState.data.orgId !== id) el.innerHTML = `<div class="results pol-section"><div class="status-placeholder">Loading ${escHtml(org.name)}…</div></div>`;
+  try {
+    const data = await polFetch(`/api/policies/org?id=${encodeURIComponent(id)}`);
+    if (polState.org?.id !== id) return; // another org was picked meanwhile
+    polState.data = { ...data, orgId: id };
+    polRenderDetail();
+  } catch (err) {
+    el.innerHTML = `<div class="banner error">Could not load ${escHtml(org.name)}: ${escHtml(err.message)}</div>`;
+  }
+}
+
+// Policies this org can edit: its own CUSTOM policies (not SYSTEM, not a sub-group's).
+const polOwned = p => p.policyType === 'LIBRARY_POLICY_TYPE_CUSTOM' && p.id.startsWith(`${polState.org.id}/`) && p.id.split('/').length === 2;
+
+function polRenderDetail() {
+  const { org, canWrite } = polState;
+  const { policies, bindings } = polState.data;
+  const dis = canWrite ? '' : ' disabled';
+  const byId = new Map(policies.map(p => [p.id, p]));
+  const options = sel => `<option value="">— none —</option>` + policies.map(p =>
+    `<option value="${escHtml(p.id)}"${p.id === sel ? ' selected' : ''}>${escHtml(p.name)} · ${polDays(p.cooldownDays)}</option>`).join('');
+
+  const bindRows = POL_ECOS.map(([eco, label]) => {
+    const cell = mode => {
+      const b = bindings.find(x => x.ecosystem === eco && x.mode === mode);
+      const unknown = b && !byId.has(b.policy) ? `<span class="pol-muted"> (${escHtml(b.policy)})</span>` : '';
+      return `<td><select data-act="bind" data-eco="${eco}" data-mode="${mode}" data-current="${escHtml(b?.policy || '')}"${dis}>${options(b?.policy)}</select>${unknown}</td>`;
+    };
+    return `<tr><td>${label}</td>${cell('ENFORCE')}${cell('PREVIEW')}</tr>`;
+  }).join('');
+
+  const boundTo = id => bindings.filter(b => b.policy === id).map(b => `${POL_ECO_LABEL[b.ecosystem] || b.ecosystem}${b.mode === 'PREVIEW' ? ' (preview)' : ''}`);
+  const polRows = policies.map(p => {
+    const owned = polOwned(p);
+    const edit = owned && canWrite;
+    const block = p.blockList || [], allow = p.allowList || [];
+    const bound = boundTo(p.id);
+    const type = p.policyType === 'LIBRARY_POLICY_TYPE_SYSTEM' ? 'system' : owned ? 'custom' : 'sub-group';
+    const open = polState.open.has(p.id);
+    const pid = escHtml(p.id);
+    let html = `<tr data-policy="${pid}">
+      <td><strong>${escHtml(p.name)}</strong></td>
+      <td><span class="pol-tag">${type}</span></td>
+      <td>${edit ? `<input type="number" min="0" max="30" data-field="cooldown" value="${p.cooldownDays ?? ''}" placeholder="default">` : polDaysHtml(p.cooldownDays)}</td>
+      <td>${edit ? `<input type="text" data-field="description" value="${escHtml(p.description || '')}" style="width:100%;min-width:10rem;">` : escHtml(p.description || '')}</td>
+      <td><button class="pol-btn" data-act="toggle">${block.length} blocked · ${allow.length} allowed ${open ? '▾' : '▸'}</button></td>
+      <td>${bound.length ? escHtml(bound.join(', ')) : '<span class="pol-muted">unbound</span>'}</td>
+      <td style="white-space:nowrap;">${edit ? `<button class="pol-btn" data-act="save">Save</button>
+        <button class="pol-btn danger" data-act="delete"${bound.length ? ' disabled title="Unbind this policy from every ecosystem first"' : ''}>Delete</button>` : ''}</td>
+    </tr>`;
+    if (open) {
+      const blockHtml = block.map(e => `<div class="pol-entry">${escHtml(e.purl)}${edit ? ` <button class="pol-btn" data-act="rm-block" data-purl="${escHtml(e.purl)}">Remove</button>` : ''}</div>`).join('') || '<div class="pol-muted">Empty</div>';
+      const allowHtml = allow.map(e => {
+        const flags = [e.bypassCooldown && 'cooldown', e.bypassMalware && 'malware'].filter(Boolean);
+        const just = e.justification ? ` — ${escHtml(e.justification)}` : '';
+        return `<div class="pol-entry">${escHtml(e.purl)} <span class="pol-flags">overrides ${flags.join(' + ') || 'nothing'}${just}</span>${edit ? ` <button class="pol-btn" data-act="rm-allow" data-purl="${escHtml(e.purl)}">Remove</button>` : ''}</div>`;
+      }).join('') || '<div class="pol-muted">Empty</div>';
+      html += `<tr class="pol-lists" data-policy="${pid}"><td colspan="7"><div class="pol-list-grid">
+        <div><h3>Block list</h3>${blockHtml}${edit ? `<div class="pol-add"><input type="text" data-field="block-purl" placeholder="pkg:npm/left-pad or pkg:pypi/requests@2.0.0"><button class="pol-btn" data-act="add-block">Block</button></div>` : ''}</div>
+        <div><h3>Allow list</h3>${allowHtml}${edit ? `<div class="pol-add"><input type="text" data-field="allow-purl" placeholder="pkg:maven/org.example/lib">
+          <label><input type="checkbox" data-field="allow-cooldown" checked> cooldown</label>
+          <label><input type="checkbox" data-field="allow-malware"> malware</label>
+          <input type="text" data-field="allow-why" placeholder="justification (malware only)" style="min-width:10rem;">
+          <button class="pol-btn" data-act="add-allow">Allow</button></div>` : ''}</div>
+      </div></td></tr>`;
+    }
+    return html;
+  }).join('');
+
+  const createForm = canWrite ? `<div class="pol-form">New policy:
+    <input type="text" id="pol-new-name" placeholder="name">
+    <input type="number" id="pol-new-cooldown" min="0" max="30" placeholder="cooldown days" style="width:8rem;">
+    <input type="text" id="pol-new-desc" placeholder="description" style="flex:1;min-width:10rem;">
+    <button class="pol-btn" data-act="create">Create</button>
+    <span class="pol-sub">Leave cooldown blank to inherit the default.</span></div>` : '';
+
+  document.getElementById('pol-detail').innerHTML = `
+    <div class="results pol-section">
+      <div class="results-header"><div class="results-title stacked"><h2>${escHtml(org.name)} bindings${org.customer ? ' <span class="pol-tag customer">customer</span>' : ''}</h2>
+        <span class="pol-sub">ENFORCE withholds versions that fail the policy; PREVIEW only logs them.</span></div></div>
+      <div class="table-wrap"><table class="pol-table"><thead><tr><th>Ecosystem</th><th>Enforce</th><th>Preview</th></tr></thead><tbody>${bindRows}</tbody></table></div>
+    </div>
+    <div class="results pol-section">
+      <div class="results-header"><div class="results-title stacked"><h2>${escHtml(org.name)} policies</h2>
+        <span class="pol-sub">${policies.length} available · cooldown 0 disables it, 1–30 sets the window</span></div></div>
+      <div class="table-wrap"><table class="pol-table"><thead><tr><th>Name</th><th>Type</th><th>Cooldown</th><th>Description</th><th>Lists</th><th>Bound to</th><th></th></tr></thead><tbody>${polRows}</tbody></table></div>
+      ${createForm}
+    </div>`;
+}
+
+// Run a policy change after confirmation, then reload the org and the overview.
+async function polAction(body, summary) {
+  const org = polState.org;
+  if (!confirm(`${org.name}${org.customer ? ' (customer organization)' : ''}\n\n${summary}`)) { polRenderDetail(); return; }
+  polBanner('info', `Applying: ${summary}…`);
+  try {
+    await polFetch('/api/policies/action', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ...body, org: org.id }) });
+    polBanner('info', `Done: ${summary}`);
+  } catch (err) {
+    polBanner('error', `Failed: ${summary} — ${err.message}`);
+  }
+  await polSelectOrg(org.id);
+  polLoadOverview(true);
+}
+
+document.getElementById('pol-overview').addEventListener('click', e => {
+  const row = e.target.closest('tr.pol-row');
+  if (row) polSelectOrg(row.dataset.org);
+});
+
+document.getElementById('pol-detail').addEventListener('change', e => {
+  const sel = e.target.closest('select[data-act="bind"]');
+  if (!sel) return;
+  const { eco, mode, current } = sel.dataset;
+  const pol = polState.data.policies.find(p => p.id === sel.value);
+  const label = `${POL_ECO_LABEL[eco]} ${mode}`;
+  if (!sel.value) polAction({ action: 'unbind', policy: current, ecosystem: eco, mode }, `Remove the ${label} binding`);
+  else polAction({ action: 'bind', policy: sel.value, ecosystem: eco, mode }, `Bind ${pol.name} (cooldown ${polDays(pol.cooldownDays)}) to ${label}`);
+});
+
+document.getElementById('pol-detail').addEventListener('click', e => {
+  const btn = e.target.closest('button[data-act]');
+  if (!btn) return;
+  const row = btn.closest('[data-policy]');
+  const policy = row?.dataset.policy;
+  const pol = polState.data.policies.find(p => p.id === policy);
+  const field = name => row.querySelector(`[data-field="${name}"]`);
+  switch (btn.dataset.act) {
+    case 'toggle':
+      polState.open.has(policy) ? polState.open.delete(policy) : polState.open.add(policy);
+      polRenderDetail();
+      break;
+    case 'save': {
+      const body = { action: 'update', policy };
+      const changes = [];
+      const cd = field('cooldown').value.trim();
+      if (cd !== '' && Number(cd) !== pol.cooldownDays) { body.cooldownDays = Number(cd); changes.push(`cooldown ${polDays(pol.cooldownDays)} → ${polDays(Number(cd))}`); }
+      const desc = field('description').value;
+      if (desc !== (pol.description || '')) { body.description = desc; changes.push('description'); }
+      if (!changes.length) { polBanner('info', `No changes to ${pol.name}.`); break; }
+      polAction(body, `Update ${pol.name}: ${changes.join(', ')}`);
+      break;
+    }
+    case 'delete':
+      polAction({ action: 'delete', policy }, `Delete policy ${pol.name}`);
+      break;
+    case 'rm-block':
+      polAction({ action: 'update', policy, removeBlock: [btn.dataset.purl] }, `Remove ${btn.dataset.purl} from the ${pol.name} block list`);
+      break;
+    case 'rm-allow':
+      polAction({ action: 'update', policy, removeAllow: [btn.dataset.purl] }, `Remove ${btn.dataset.purl} from the ${pol.name} allow list`);
+      break;
+    case 'add-block': {
+      const purl = field('block-purl').value.trim();
+      if (purl) polAction({ action: 'update', policy, addBlock: [purl] }, `Block ${purl} in ${pol.name}`);
+      break;
+    }
+    case 'add-allow': {
+      const entry = { purl: field('allow-purl').value.trim(), overrideCooldown: field('allow-cooldown').checked, overrideMalware: field('allow-malware').checked, justification: field('allow-why').value.trim() };
+      if (!entry.purl) break;
+      const what = [entry.overrideCooldown && 'cooldown', entry.overrideMalware && 'malware'].filter(Boolean).join(' + ') || 'nothing';
+      polAction({ action: 'update', policy, addAllow: [entry] }, `Allow ${entry.purl} in ${pol.name} (overrides ${what})`);
+      break;
+    }
+    case 'create': {
+      const name = document.getElementById('pol-new-name').value.trim();
+      const cooldownDays = document.getElementById('pol-new-cooldown').value.trim();
+      const description = document.getElementById('pol-new-desc').value.trim();
+      if (!name) { polBanner('warn', 'Enter a name for the new policy.'); break; }
+      polAction({ action: 'create', name, cooldownDays, description }, `Create policy ${name} (cooldown ${cooldownDays === '' ? 'default' : polDays(Number(cooldownDays))}). It stays inactive until you bind it.`);
+      break;
+    }
+  }
+});
+
+document.getElementById('pol-refresh').addEventListener('click', () => {
+  polLoadOverview(true);
+  if (polState.org) polSelectOrg(polState.org.id);
+});
+
+document.querySelector('[data-tab="policies"]').addEventListener('click', () => {
+  if (!polState.overview) polLoadOverview();
 });
 </script>
 </body>

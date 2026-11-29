@@ -6,7 +6,7 @@ Enter a package name (or Maven `groupId:artifactId`) and get a side-by-side tabl
 
 ## Features
 
-- Package tabs: **npm**, **maven**, **pypi**, **nuget**, plus **bulk check** and **malware**
+- Package tabs: **npm**, **maven**, **pypi**, **nuget**, plus **bulk check**, **malware**, and **policies**
 - Side-by-side version comparison: public registry vs Chainguard
 - Built vs Secure Mirror badge per Chainguard version
 - Coverage summary: % of versions in Chainguard, broken down by Built vs Mirrored
@@ -82,6 +82,17 @@ The malware tab caches Chainguard's malicious-package dataset locally to SQLite 
 - **Who found it first** — per package, the earliest block we raised against the earliest MAL advisory OSV published for the same package. Reads the same filter chips as the lag stats, so the source chips decide which side "we" means: **Sentinel** asks whether Chainguard's own analysis beat the advisory, **All sources** counts every block that didn't come from OSV. Packages split four ways — blocked first, MAL ID first, no MAL ID in OSV at all, and advisories older than our oldest self-raised block (seeded from OSV's history, so never a race, and excluded from the percentage). Click any cell to list the packages with the margin per row. Advisory publication dates come from OSV, one lookup per MAL ID, fetched automatically after each sync and cached in `mal_published`.
 
 The cache uses the existing `javascript` Chainguard pull-token (Basic auth) — there's no separate auth setup. Auth is tested on page load (red dot on the gear icon if anything fails).
+
+## Policies tab
+
+The policies tab shows the Libraries policy bound to each ecosystem in every organization the server's chainctl identity can read, with each policy's cooldown window. Click an organization to:
+
+- Bind a policy to an ecosystem in ENFORCE or PREVIEW mode, or remove a binding
+- Edit a custom policy's cooldown (0 disables it, 1–30 sets the window) and description
+- Add or remove block-list and allow-list entries by purl
+- Create or delete custom policies
+
+Every change asks for confirmation and runs `chainctl libraries policy …` on the server. The server accepts changes only from localhost, because the deployed instance has no login. Set `POLICY_ADMIN=1` to accept them from other hosts, which includes the Docker port mapping.
 
 ## How it works
 

@@ -957,6 +957,175 @@ async function librariesPolicyData() {
   return result;
 }
 
+// ── Libraries policy management (policies tab) ──────────────────────────────
+// Reads go straight to console-api. The policy API has no documented REST write
+// routes, so writes run `chainctl libraries policy …`, which also gives us
+// chainctl's merge semantics for block/allow lists. Both use whatever identity
+// the server's chainctl holds, so writes are refused unless the request comes
+// from loopback or POLICY_ADMIN=1 is set — the deployed instance has no login.
+const POLICY_ECOSYSTEMS = ['JAVASCRIPT', 'PYTHON', 'JAVA', 'DOTNET', 'GO'];
+const BINDING_MODE_UI = { LIBRARY_POLICY_BINDING_MODE_ENFORCED: 'ENFORCE', LIBRARY_POLICY_BINDING_MODE_LOG: 'PREVIEW' };
+const ORG_ID_RE = /^[0-9a-f]{40}$/;
+const POLICY_ID_RE = /^[0-9a-f]{40}(\/[0-9a-f]{16})+$/;
+const POLICY_NAME_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,62}$/;
+const PURL_RE = /^pkg:[a-z]+\/[^\s,"]+$/;
+const POLICY_OVERVIEW_TTL = 60 * 1000;
+let policyOverviewCache = { at: 0, data: null };
+
+function policyWritesAllowed(req, srv) {
+  if (process.env.POLICY_ADMIN === '1') return true;
+  const ip = srv?.requestIP(req)?.address || '';
+  return ip === '127.0.0.1' || ip === '::1' || ip === '::ffff:127.0.0.1';
+}
+
+const bindingView = b => ({
+  id: b.id, policy: b.policy, ecosystem: b.ecosystem,
+  mode: BINDING_MODE_UI[b.mode] || (b.mode || '').replace('LIBRARY_POLICY_BINDING_MODE_', ''),
+});
+
+async function policyOrgs() {
+  const data = await consoleApiGet('/iam/v1/groups', null, 'groups');
+  return (data.items || [])
+    .filter(g => ORG_ID_RE.test(g.id))
+    .map(g => ({ id: g.id, name: g.name, customer: g.kind === 'ORG_KIND_CUSTOMER' }))
+    .sort((a, b) => a.name.localeCompare(b.name));
+}
+
+async function policyOrgData(org) {
+  const params = new URLSearchParams({ parent_id: org });
+  const [policies, bindings] = await Promise.all([
+    consoleApiGet('/libraries/v1/policies', params, `policies ${org}`),
+    consoleApiGet('/libraries/v1/policy-bindings', params, `policy-bindings ${org}`),
+  ]);
+  return { policies: policies.items || [], bindings: (bindings.items || []).map(bindingView) };
+}
+
+// Every org's bindings joined to their policies' cooldown windows.
+async function policyOverview() {
+  if (policyOverviewCache.data && Date.now() - policyOverviewCache.at < POLICY_OVERVIEW_TTL) return policyOverviewCache.data;
+  const orgs = await policyOrgs();
+  const rows = new Array(orgs.length);
+  let next = 0;
+  async function worker() {
+    while (next < orgs.length) {
+      const i = next++;
+      const org = orgs[i];
+      try {
+        const { policies, bindings } = await policyOrgData(org.id);
+        const byId = new Map(policies.map(p => [p.id, p]));
+        rows[i] = { ...org, bindings: bindings.map(b => {
+          const p = byId.get(b.policy);
+          return { ...b, policyName: p?.name || null, policyType: p?.policyType || null, cooldownDays: p?.cooldownDays ?? null };
+        }) };
+      } catch (err) {
+        rows[i] = { ...org, error: err.message.replace(/^HTTP (\d+).*/s, 'HTTP $1') };
+      }
+    }
+  }
+  await Promise.all(Array.from({ length: 6 }, worker));
+  const data = { orgs: rows };
+  policyOverviewCache = { at: Date.now(), data };
+  return data;
+}
+
+async function chainctlRun(args) {
+  if (ON_GCP) await ensureChainctlLogin();
+  const proc = Bun.spawn(['chainctl', ...args], { stdin: 'ignore', stdout: 'pipe', stderr: 'pipe' });
+  const timer = setTimeout(() => proc.kill(), 60 * 1000);
+  const [stdout, stderr, code] = await Promise.all([new Response(proc.stdout).text(), new Response(proc.stderr).text(), proc.exited]);
+  clearTimeout(timer);
+  console.log(`[policies] chainctl ${args.join(' ')} → exit ${code}`);
+  if (code !== 0) throw new Error((stderr || stdout).trim().slice(0, 500) || `chainctl exited ${code}`);
+  return stdout.trim();
+}
+
+// Validate an action body and translate it to chainctl arguments. Values always
+// travel as --flag=value so a leading '-' can't be read as a flag.
+function policyActionArgs(body) {
+  const fail = msg => { throw Object.assign(new Error(msg), { status: 400 }); };
+  const { action, org } = body;
+  if (!ORG_ID_RE.test(org || '')) fail('org must be an organization id');
+  const parent = `--parent=${org}`;
+  const policy = () => {
+    if (!POLICY_ID_RE.test(body.policy || '')) fail('policy must be a policy id');
+    return body.policy;
+  };
+  const cooldown = v => {
+    const n = Number(v);
+    if (!Number.isInteger(n) || n < 0 || n > 30) fail('cooldown days must be a whole number from 0 to 30');
+    return `--cooldown-days=${n}`;
+  };
+  const ecoMode = () => {
+    if (!POLICY_ECOSYSTEMS.includes(body.ecosystem)) fail(`ecosystem must be one of ${POLICY_ECOSYSTEMS.join(', ')}`);
+    if (!['ENFORCE', 'PREVIEW'].includes(body.mode)) fail('mode must be ENFORCE or PREVIEW');
+    return [`--ecosystem=${body.ecosystem}`, `--mode=${body.mode}`];
+  };
+  const purl = p => { if (!PURL_RE.test(p || '')) fail(`invalid purl: ${p}`); return p; };
+  const description = d => {
+    if (typeof d !== 'string' || d.length > 500) fail('description must be text up to 500 characters');
+    return `--description=${d}`;
+  };
+  const allow = a => {
+    const parts = [`purl=${purl(a.purl)}`];
+    if (a.overrideCooldown) parts.push('override-cooldown=true');
+    if (a.overrideMalware) {
+      const j = (a.justification || '').trim();
+      if (!j) fail('a malware override needs a justification');
+      if (/["\n]/.test(j)) fail('justification cannot contain double quotes or newlines');
+      parts.push('override-malware=true', `justification="${j}"`);
+    }
+    if (parts.length === 1) fail('an allow entry must override the cooldown, the malware gate, or both');
+    return `--allow=${parts.join(',')}`;
+  };
+
+  switch (action) {
+    case 'create': {
+      if (!POLICY_NAME_RE.test(body.name || '')) fail('name must be letters, digits, ".", "_" or "-" (max 63)');
+      const args = ['libraries', 'policy', 'create', `--name=${body.name}`, parent, '-o', 'json'];
+      if (body.cooldownDays !== '' && body.cooldownDays != null) args.push(cooldown(body.cooldownDays));
+      if (body.description) args.push(description(body.description));
+      return args;
+    }
+    case 'update': {
+      const args = ['libraries', 'policy', 'update', policy(), parent, '-o', 'json'];
+      if (body.cooldownDays !== undefined && body.cooldownDays !== '') args.push(cooldown(body.cooldownDays));
+      if (body.description !== undefined) args.push(description(body.description));
+      for (const p of body.addBlock || []) args.push(`--block=purl=${purl(p)}`);
+      for (const p of body.removeBlock || []) args.push(`--remove-block=${purl(p)}`);
+      for (const a of body.addAllow || []) args.push(allow(a));
+      for (const p of body.removeAllow || []) args.push(`--remove-allow=${purl(p)}`);
+      if (args.length === 7) fail('nothing to update');
+      return args;
+    }
+    case 'delete':
+      return ['libraries', 'policy', 'delete', policy(), parent];
+    case 'bind':
+      return ['libraries', 'policy', 'enable', policy(), parent, ...ecoMode(), '-o', 'json'];
+    case 'unbind':
+      return ['libraries', 'policy', 'disable', policy(), parent, ...ecoMode()];
+    default:
+      fail(`unknown action: ${action}`);
+  }
+}
+
+async function policyAction(body) {
+  const args = policyActionArgs(body);
+  let output = await chainctlRun(args);
+  if (body.action === 'bind') {
+    // `enable` updates an existing binding for the same (org, ecosystem, mode).
+    // If the binding still names another policy, replace it explicitly.
+    const { bindings } = await policyOrgData(body.org);
+    const current = bindings.find(b => b.ecosystem === body.ecosystem && b.mode === body.mode);
+    if (current && current.policy !== body.policy) {
+      await chainctlRun(['libraries', 'policy', 'binding', 'delete', current.id]);
+      output = await chainctlRun(args);
+    }
+  }
+  policyOverviewCache = { at: 0, data: null };
+  policyCache = { at: 0, data: null }; // the cooldown badges read this
+  return output;
+}
+
 // Parse a Package URL (purl) -> { type, name, version }; handles percent-encoded
 // scoped npm names and maven namespace/name joined with '/'.
 function parsePurl(purl) {
@@ -1801,7 +1970,7 @@ function processPep740(data) {
 const server = Bun.serve({
   port: Number(process.env.PORT) || 3000,
   idleTimeout: 60,
-  async fetch(req) {
+  async fetch(req, srv) {
     const url = new URL(req.url);
 
     if (url.pathname === '/') {
@@ -2324,6 +2493,31 @@ const server = Bun.serve({
     // used by the UI to badge versions still within their cooldown period.
     if (url.pathname === '/api/libraries/policy') {
       return new Response(JSON.stringify(await librariesPolicyData()), { headers: { 'Content-Type': 'application/json' } });
+    }
+
+    // Libraries policy management (policies tab).
+    if (url.pathname.startsWith('/api/policies/')) {
+      const json = (obj, status = 200) => new Response(JSON.stringify(obj), { status, headers: { 'Content-Type': 'application/json' } });
+      if (!platformToken) return json({ error: 'No platform token — sign in with chainctl or paste a token in Settings' }, 503);
+      try {
+        if (url.pathname === '/api/policies/overview') {
+          if (url.searchParams.get('refresh')) policyOverviewCache = { at: 0, data: null };
+          return json({ ...(await policyOverview()), canWrite: policyWritesAllowed(req, srv) });
+        }
+        if (url.pathname === '/api/policies/org') {
+          const org = url.searchParams.get('id') || '';
+          if (!ORG_ID_RE.test(org)) return json({ error: 'id must be an organization id' }, 400);
+          return json(await policyOrgData(org));
+        }
+        if (url.pathname === '/api/policies/action' && req.method === 'POST') {
+          if (!policyWritesAllowed(req, srv)) return json({ error: 'Policy changes are only accepted from localhost. Set POLICY_ADMIN=1 to allow them from other hosts.' }, 403);
+          const body = await req.json().catch(() => ({}));
+          return json({ ok: true, output: await policyAction(body) });
+        }
+        return json({ error: 'not found' }, 404);
+      } catch (err) {
+        return json({ error: err.message }, err.status || 502);
+      }
     }
 
     // Platform token management
