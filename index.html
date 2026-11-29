@@ -1423,7 +1423,7 @@
   <!-- policies tab -->
   <div id="tab-policies" class="tab-pane">
     <div class="mal-bar">
-      <span style="font-size:0.82rem;color:#64748b;">Libraries policies for every organization the server's chainctl identity can read. Click an organization to change its bindings and policies.</span>
+      <span style="font-size:0.82rem;color:#64748b;">Libraries policies for every organization the server's chainctl identity can read. Click an organization to change its bindings and policies; click it again to close them.</span>
       <button class="pol-btn" id="pol-refresh">Refresh</button>
     </div>
     <div class="banners" id="pol-banners"></div>
@@ -6554,6 +6554,14 @@ function polRenderOverview() {
     <div class="table-wrap"><table class="pol-table"><thead><tr><th>Organization</th>${POL_ECOS.map(([, l]) => `<th>${l}</th>`).join('')}</tr></thead><tbody>${rows}</tbody></table></div>`;
 }
 
+function polCloseOrg() {
+  polState.org = null;
+  polState.data = null;
+  polState.open.clear();
+  document.getElementById('pol-detail').innerHTML = '';
+  polRenderOverview();
+}
+
 async function polSelectOrg(id) {
   const org = polState.overview.find(o => o.id === id);
   if (!org) return;
@@ -6668,7 +6676,9 @@ async function polAction(body, summary) {
 
 document.getElementById('pol-overview').addEventListener('click', e => {
   const row = e.target.closest('tr.pol-row');
-  if (row) polSelectOrg(row.dataset.org);
+  if (!row) return;
+  if (polState.org?.id === row.dataset.org) polCloseOrg();
+  else polSelectOrg(row.dataset.org);
 });
 
 document.getElementById('pol-detail').addEventListener('change', e => {
