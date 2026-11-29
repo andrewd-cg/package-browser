@@ -1110,20 +1110,31 @@ function policyActionArgs(body) {
 
 async function policyAction(body) {
   const args = policyActionArgs(body);
-  let output = await chainctlRun(args);
-  if (body.action === 'bind') {
-    // `enable` updates an existing binding for the same (org, ecosystem, mode).
-    // If the binding still names another policy, replace it explicitly.
-    const { bindings } = await policyOrgData(body.org);
-    const current = bindings.find(b => b.ecosystem === body.ecosystem && b.mode === body.mode);
-    if (current && current.policy !== body.policy) {
-      await chainctlRun(['libraries', 'policy', 'binding', 'delete', current.id]);
-      output = await chainctlRun(args);
-    }
+  let output;
+  try {
+    output = body.action === 'bind' ? await policyRebind(body, args) : await chainctlRun(args);
+  } finally {
+    policyOverviewCache = { at: 0, data: null };
+    policyCache = { at: 0, data: null }; // the cooldown badges read this
   }
-  policyOverviewCache = { at: 0, data: null };
-  policyCache = { at: 0, data: null }; // the cooldown badges read this
   return output;
+}
+
+// `enable` refuses when the (org, ecosystem) already has a binding to another
+// policy, and a binding's policy can't be changed in place. Delete the old
+// binding, create the new one, and put the old one back if that fails.
+async function policyRebind(body, args) {
+  const { bindings } = await policyOrgData(body.org);
+  const current = bindings.find(b => b.ecosystem === body.ecosystem && b.mode === body.mode);
+  if (!current || current.policy === body.policy) return chainctlRun(args);
+  await chainctlRun(['libraries', 'policy', 'binding', 'delete', current.id]);
+  try {
+    return await chainctlRun(args);
+  } catch (err) {
+    const restore = args.map(a => a === body.policy ? current.policy : a);
+    const restored = await chainctlRun(restore).then(() => true, () => false);
+    throw new Error(`${err.message} (${restored ? 'restored the previous binding' : 'could not restore the previous binding'})`);
+  }
 }
 
 // Parse a Package URL (purl) -> { type, name, version }; handles percent-encoded
